@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+# User-local install for machines where installing a package needs a password
+# that the caller doesn't have. Omarchy reads the launcher entry and icon from
+# the usual XDG locations, so the app still shows up in Super + Space.
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build"
+
+install -Dm755 "$ROOT/build/keybinds" "$HOME/.local/bin/keybinds"
+install -Dm644 "$ROOT/pkgbuild/keybinds.desktop" "$HOME/.local/share/applications/keybinds.desktop"
+install -Dm644 "$ROOT/pkgbuild/keybinds.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/keybinds.svg"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+fi
+
+echo "Installed keybinds in $HOME/.local/bin and the app launcher"

@@ -1,0 +1,6 @@
+{
+  "%n shortcuts": { "one": "%n shortcut", "other": "%n shortcuts" },
+  "%n conflicts": { "one": "%n conflict", "other": "%n conflicts" },
+  "%n shortcuts are used more than once": { "one": "%n shortcut is used more than once", "other": "%n shortcuts are used more than once" },
+  "This chord is used by %n shortcuts.": { "one": "This chord is used by %n shortcut.", "other": "This chord is used by %n shortcuts." }
+}

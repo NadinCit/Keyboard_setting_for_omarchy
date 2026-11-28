@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Keybinds
+Name[ru]=Клавиши
+Name[da]=Tastegenveje
+Comment=Change Hyprland shortcuts and catch conflicts
+Comment[ru]=Настройка сочетаний клавиш Hyprland с проверкой конфликтов
+Comment[da]=Skift Hyprland-genveje og find konflikter
+Exec=keybinds
+Icon=keybinds
+Terminal=false
+Categories=Utility;
+StartupWMClass=keybinds
+Keywords=keyboard;shortcut;hotkey;hyprland;bindings;
+Keywords[ru]=клавиши;сочетания;горячие;hyprland;
+Keywords[da]=tastatur;genvej;tastegenvej;hyprland;

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+SCANNER="$(command -v wayland-scanner || true)"
+XML="${WAYLAND_PROTOCOLS_DIR:-/usr/share/wayland-protocols}/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml"
+
+if [ -z "$SCANNER" ] || [ ! -f "$XML" ]; then
+    echo "keybinds needs wayland-scanner and the wayland-protocols keyboard-shortcuts-inhibit XML" >&2
+    exit 1
+fi
+
+mkdir -p "$ROOT/build/generated"
+"$SCANNER" client-header "$XML" "$ROOT/build/generated/keyboard-shortcuts-inhibit-client-protocol.h"
+"$SCANNER" private-code "$XML" "$ROOT/build/generated/keyboard-shortcuts-inhibit-protocol.c"
+
+cd "$ROOT/build"
+qmake6 "$ROOT/keybinds.pro"
+make -j"$(nproc)"
+
+echo "Built $ROOT/build/keybinds"

@@ -1,0 +1,23 @@
+pkgname=keybinds
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Change Hyprland shortcuts and catch conflicts before they bite'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-svg' 'wayland' 'libxkbcommon' 'lua')
+makedepends=('gcc' 'make' 'wayland-protocols')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./bin/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/keybinds "$pkgdir/usr/bin/keybinds"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/keybinds.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/keybinds.svg"
+  install -Dm644 "$startdir/keybinds.desktop" "$pkgdir/usr/share/applications/keybinds.desktop"
+}
