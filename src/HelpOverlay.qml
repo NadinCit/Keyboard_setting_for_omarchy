@@ -21,6 +21,7 @@ Rectangle {
 
     readonly property var mainShortcuts: [
         { keys: "?", text: qsTr("Show this help") },
+        { keys: "N", text: qsTr("Create a new shortcut") },
         { keys: "Q", text: qsTr("Quit") },
         { keys: "Space / Enter", text: qsTr("Change the selected shortcut") },
         { keys: "/", text: qsTr("Search shortcuts") },

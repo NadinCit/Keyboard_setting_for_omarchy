@@ -35,13 +35,16 @@ struct ScanRecord {
     QString options;
 };
 
-// One entry inside the block Keybinds manages at the end of bindings.lua.
+// One entry inside the block Keybinds manages at the end of bindings.lua. An
+// entry either moves a shortcut that already exists (baseRaw is the chord it
+// came from) or adds a new shortcut that lives only in this block.
 struct OverrideEntry {
     QString baseRaw;
     QString baseDisplay;
     QString description;
     QString chord;
     QString bindLine;
+    bool created = false;
 };
 
 struct Shortcut {
@@ -60,6 +63,7 @@ struct Shortcut {
     QString options;
     bool listed = false;
     bool overridden = false;
+    bool created = false;
     QString baseRaw;
     QString baseDisplay;
     QString baseKey;
@@ -102,6 +106,14 @@ class Backend : public QObject {
     Q_PROPERTY(bool captureCanSwap READ captureCanSwap NOTIFY captureChanged)
     Q_PROPERTY(QVariantList captureConflicts READ captureConflicts NOTIFY captureChanged)
     Q_PROPERTY(QString captureMessage READ captureMessage NOTIFY captureChanged)
+    Q_PROPERTY(bool captureCreating READ captureCreating NOTIFY captureChanged)
+    Q_PROPERTY(bool creating READ creating NOTIFY creatingChanged)
+    Q_PROPERTY(QString createChord READ createChord NOTIFY createChanged)
+    Q_PROPERTY(QString createDescription READ createDescription WRITE setCreateDescription
+               NOTIFY createChanged)
+    Q_PROPERTY(QString createCommand READ createCommand WRITE setCreateCommand NOTIFY createChanged)
+    Q_PROPERTY(QString createMessage READ createMessage NOTIFY createChanged)
+    Q_PROPERTY(bool createCanApply READ createCanApply NOTIFY createChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY undoChanged)
 
@@ -128,6 +140,13 @@ public:
     bool captureCanSwap() const { return m_captureCanSwap; }
     QVariantList captureConflicts() const { return m_captureConflicts; }
     QString captureMessage() const { return m_captureMessage; }
+    bool captureCreating() const { return m_captureCreating; }
+    bool creating() const { return m_creating; }
+    QString createChord() const { return m_createChord; }
+    QString createDescription() const { return m_createDescription; }
+    QString createCommand() const { return m_createCommand; }
+    QString createMessage() const { return m_createMessage; }
+    bool createCanApply() const { return m_createCanApply; }
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
 
@@ -139,6 +158,13 @@ public:
     Q_INVOKABLE void cancelCapture();
     Q_INVOKABLE void applyCapture();
     Q_INVOKABLE void swapCapture();
+    Q_INVOKABLE void beginCreate();
+    Q_INVOKABLE void beginCreateCapture();
+    Q_INVOKABLE void cancelCreate();
+    Q_INVOKABLE void createShortcut();
+
+    void setCreateDescription(const QString &description);
+    void setCreateCommand(const QString &command);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
 
@@ -170,6 +196,8 @@ signals:
     void configPathChanged();
     void capturingChanged();
     void captureChanged();
+    void creatingChanged();
+    void createChanged();
     void undoChanged();
     void selectionRequested(const QString &description, const QString &chord);
 
@@ -198,6 +226,9 @@ private:
     void setStatus(const QString &status);
     void clearStatus();
     void setCaptureMessage(const QString &message);
+    void setCreateMessage(const QString &message);
+    void updateCreateState();
+    void clearCreateFields();
     Shortcut *shortcutAt(int liveIndex);
     const Shortcut *shortcutAt(int liveIndex) const;
     void updateCaptureConflicts(const CapturedChord &chord);
@@ -260,6 +291,16 @@ private:
     QVariantList m_captureConflicts;
     QString m_captureMessage;
     int m_captureTargetLiveIndex = -1;
+    bool m_captureCreating = false;
+
+    bool m_creating = false;
+    QString m_createChord;
+    QString m_createWrite;
+    QString m_createChordKey;
+    QString m_createDescription;
+    QString m_createCommand;
+    QString m_createMessage;
+    bool m_createCanApply = false;
 
     QList<Snapshot> m_undo;
     QList<Snapshot> m_redo;

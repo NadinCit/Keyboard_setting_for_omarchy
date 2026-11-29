@@ -13,7 +13,7 @@ Rectangle {
                        ? pane.shortcut
                        : ({ title: "", description: "", chord: "", action: "", reason: "",
                             editable: false, conflict: false, conflictCount: 0,
-                            sharedWith: [], overridden: false, baseChord: "" })
+                            sharedWith: [], overridden: false, created: false, baseChord: "" })
 
     color: ui.panel
     radius: theme.radius
@@ -88,9 +88,18 @@ Rectangle {
             }
 
             Label {
-                visible: pane.info.overridden
+                visible: pane.info.overridden && !pane.info.created && pane.info.baseChord.length > 0
                 width: parent.width
                 text: qsTr("Moved from %1").arg(pane.info.baseChord)
+                color: ui.accent
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                visible: pane.info.created
+                width: parent.width
+                text: qsTr("Added by Keybinds")
                 color: ui.accent
                 font.pixelSize: 11
                 wrapMode: Text.Wrap

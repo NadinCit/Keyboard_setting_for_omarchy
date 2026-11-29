@@ -78,7 +78,7 @@ Rectangle {
 
             Label {
                 width: parent.width
-                text: qsTr("Change shortcut")
+                text: backend.captureCreating ? qsTr("New shortcut") : qsTr("Change shortcut")
                 color: ui.foreground
                 font.pixelSize: 22
                 font.weight: Font.DemiBold
@@ -99,6 +99,7 @@ Rectangle {
                 Rectangle {
                     width: (parent.width - parent.spacing) / 2
                     height: 64
+                    visible: !backend.captureCreating
                     radius: Math.min(8, theme.radius)
                     color: ui.panel
                     border.width: 1
@@ -130,7 +131,8 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: (parent.width - parent.spacing) / 2
+                    width: backend.captureCreating ? parent.width
+                                                   : (parent.width - parent.spacing) / 2
                     height: 64
                     radius: Math.min(8, theme.radius)
                     color: backend.captureConflicts.length > 0
@@ -272,7 +274,7 @@ Rectangle {
 
                 Button {
                     id: applyButton
-                    text: qsTr("Apply")
+                    text: backend.captureCreating ? qsTr("Use shortcut") : qsTr("Apply")
                     enabled: backend.captureCanApply
                     focusPolicy: Qt.NoFocus
                     font.pixelSize: 14

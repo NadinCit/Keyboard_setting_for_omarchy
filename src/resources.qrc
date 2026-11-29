@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="DetailPane.qml">DetailPane.qml</file>
+        <file alias="CreateOverlay.qml">CreateOverlay.qml</file>
         <file alias="CaptureOverlay.qml">CaptureOverlay.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>

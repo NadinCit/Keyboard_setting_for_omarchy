@@ -34,7 +34,8 @@ ApplicationWindow {
     property bool helpVisible: false
 
     onActiveChanged: {
-        if (active && !backend.capturing && !win.helpVisible && !search.activeFocus)
+        if (active && !backend.capturing && !backend.creating && !win.helpVisible
+            && !search.activeFocus)
             list.forceActiveFocus()
     }
 
@@ -56,7 +57,11 @@ ApplicationWindow {
             win.selectShortcut(description, chord)
         }
         function onCapturingChanged() {
-            if (!backend.capturing && !win.helpVisible)
+            if (!backend.capturing && !win.helpVisible && !backend.creating)
+                list.forceActiveFocus()
+        }
+        function onCreatingChanged() {
+            if (!backend.creating && !backend.capturing && !win.helpVisible)
                 list.forceActiveFocus()
         }
     }
@@ -69,56 +74,62 @@ ApplicationWindow {
     Shortcut {
         sequence: "?"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !search.activeFocus
         onActivated: win.helpVisible = !win.helpVisible
     }
     Shortcut {
         sequence: "Q"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: Qt.quit()
     }
     Shortcut {
         sequence: "Space"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: backend.beginCapture(list.currentIndex)
     }
     Shortcut {
         sequence: "Return"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: backend.beginCapture(list.currentIndex)
     }
     Shortcut {
         sequence: "Ctrl+Z"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: backend.undo()
     }
     Shortcut {
         sequence: "Ctrl+Shift+Z"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: backend.redo()
     }
     Shortcut {
         sequence: "R"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: backend.refresh()
     }
     Shortcut {
         sequence: "C"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: backend.conflictsOnly = !backend.conflictsOnly
     }
     Shortcut {
         sequence: "/"
         context: Qt.ApplicationShortcut
-        enabled: !backend.capturing && !win.helpVisible && !search.activeFocus
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
         onActivated: search.forceActiveFocus()
+    }
+    Shortcut {
+        sequence: "N"
+        context: Qt.ApplicationShortcut
+        enabled: !backend.capturing && !backend.creating && !win.helpVisible && !search.activeFocus
+        onActivated: backend.beginCreate()
     }
     Shortcut {
         sequence: "Escape"
@@ -127,6 +138,8 @@ ApplicationWindow {
         onActivated: {
             if (win.helpVisible) {
                 win.helpVisible = false
+            } else if (backend.creating) {
+                backend.cancelCreate()
             } else if (search.activeFocus) {
                 search.clear()
                 list.forceActiveFocus()
@@ -186,6 +199,23 @@ ApplicationWindow {
 
                 Item { Layout.fillWidth: true }
 
+                Button {
+                    text: qsTr("New shortcut")
+                    font.pixelSize: 13
+                    leftPadding: 14
+                    rightPadding: 14
+                    topPadding: 8
+                    bottomPadding: 8
+                    Material.foreground: colors.onAccent
+                    Material.roundedScale: theme.radius
+                    background: Rectangle {
+                        radius: Math.min(8, theme.radius)
+                        color: colors.accent
+                    }
+                    onClicked: backend.beginCreate()
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Create a new shortcut (N)")
+                }
                 Button {
                     text: qsTr("Refresh")
                     flat: true
@@ -459,7 +489,8 @@ ApplicationWindow {
 
                                 Label {
                                     visible: rowDelegate.modelData.overridden
-                                    text: qsTr("moved")
+                                    text: rowDelegate.modelData.created ? qsTr("new")
+                                                                        : qsTr("moved")
                                     color: colors.accent
                                     font.pixelSize: 10
                                 }
@@ -532,6 +563,14 @@ ApplicationWindow {
             visible: win.helpVisible
             ui: colors
             onCloseRequested: win.helpVisible = false
+        }
+
+        CreateOverlay {
+            anchors.fill: parent
+            z: 35
+            visible: backend.creating
+            ui: colors
+            onCloseRequested: backend.cancelCreate()
         }
 
         CaptureOverlay {

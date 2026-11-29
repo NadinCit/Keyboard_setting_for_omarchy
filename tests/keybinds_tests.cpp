@@ -58,6 +58,14 @@ OverrideEntry entry(const QString &base, const QString &description, const QStri
     return result;
 }
 
+OverrideEntry createdEntry(const QString &description, const QString &chord,
+                           const QString &bindLine)
+{
+    OverrideEntry result = entry({}, description, chord, bindLine);
+    result.created = true;
+    return result;
+}
+
 } // namespace
 
 class KeybindsTests : public QObject {
@@ -315,6 +323,69 @@ private slots:
         QCOMPARE(parsed.first().baseRaw, QString("SUPER + RETURN"));
         QCOMPARE(parsed.first().chord, QString("SUPER + T"));
         QCOMPARE(parsed.at(1).description, QString("Toggle window floating/tiling"));
+    }
+
+    void managedBlockWritesNewShortcuts()
+    {
+        const QList<OverrideEntry> entries = {
+            createdEntry("SSH", "SUPER + SHIFT + R",
+                         R"(o.bind("SUPER + SHIFT + R", "SSH", "alacritty -e ssh server"))"),
+        };
+
+        const QString block = Backend::renderManagedBlock(entries);
+        QVERIFY(block.startsWith("-- BEGIN keybinds"));
+        QVERIFY(!block.contains("hl.unbind("));
+        QVERIFY(block.contains("\"created\":true"));
+        QVERIFY(block.contains(R"(o.bind("SUPER + SHIFT + R", "SSH", "alacritty -e ssh server"))"));
+
+        QString error;
+        const auto parsed = Backend::parseManagedBlock(block, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(parsed.size(), 1);
+        QVERIFY(parsed.first().created);
+        QVERIFY(parsed.first().baseRaw.isEmpty());
+        QCOMPARE(parsed.first().description, QString("SSH"));
+        QCOMPARE(parsed.first().chord, QString("SUPER + SHIFT + R"));
+
+        const QString original = "-- my bindings\no.bind(\"SUPER + X\", \"Mine\", \"true\")\n";
+        const QString withBlock = Backend::updateManagedBlock(original, entries, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(withBlock.startsWith(original));
+        QVERIFY(withBlock.contains("-- BEGIN keybinds"));
+
+        const QString restored = Backend::updateManagedBlock(withBlock, {}, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(!restored.contains("-- BEGIN keybinds"));
+        QCOMPARE(restored, original);
+    }
+
+    void mergeMarksNewShortcutsEditable()
+    {
+        QJsonArray live;
+        live.append(liveBind(65, "R", "SSH", "exec", "alacritty -e ssh server"));
+
+        QList<ScanRecord> scan;
+        scan << scanRecord(65, "R", "SSH", "exec", "alacritty -e ssh server",
+                           "SUPER + SHIFT + R");
+
+        const QList<OverrideEntry> overrides = {
+            createdEntry("SSH", "SUPER + SHIFT + R",
+                         R"(o.bind("SUPER + SHIFT + R", "SSH", "alacritty -e ssh server"))"),
+        };
+
+        QString warning;
+        const auto all = Backend::mergeBindings(live, scan, overrides, KeyMap::fallback(), &warning);
+        QVERIFY2(warning.isEmpty(), qPrintable(warning));
+        const Shortcut *ssh = findShortcut(all, "SSH");
+        QVERIFY(ssh);
+        QVERIFY(ssh->created);
+        QVERIFY(ssh->overridden);
+        QVERIFY(ssh->editable);
+        QVERIFY(ssh->listed);
+        QCOMPARE(ssh->baseRaw, QString());
+        QCOMPARE(ssh->baseDisplay, QString());
+        QCOMPARE(ssh->chord, QString("SUPER + SHIFT + R"));
+        QCOMPARE(ssh->currentWriteKeys, QString("SUPER + SHIFT + R"));
     }
 
     void managedBlockKeepsUserContent()

@@ -748,13 +748,16 @@ QList<Shortcut> Backend::mergeBindings(const QJsonArray &liveArray, const QList<
         claimed.insert(found);
         Shortcut &shortcut = all[found];
         shortcut.overridden = true;
+        shortcut.created = entry.created;
         shortcut.baseRaw = entry.baseRaw;
         shortcut.baseDisplay = entry.baseDisplay;
         shortcut.description = entry.description;
         shortcut.currentWriteKeys = firstLuaString(entry.bindLine);
-        const ParsedChord base = parseChord(entry.baseRaw, keys);
-        if (base.ok)
-            shortcut.baseKey = QString::number(base.modmask) + ":" + base.key;
+        if (!entry.created) {
+            const ParsedChord base = parseChord(entry.baseRaw, keys);
+            if (base.ok)
+                shortcut.baseKey = QString::number(base.modmask) + ":" + base.key;
+        }
         shortcut.title = titleFor(shortcut.description, shortcut.action, shortcut.chord);
     }
 
@@ -794,7 +797,7 @@ QList<Shortcut> Backend::mergeBindings(const QJsonArray &liveArray, const QList<
         } else if (group.size() > 1) {
             shortcut.reasonCode = "shared";
         } else if (shortcut.rawKeys.isEmpty()
-                   || (shortcut.overridden && shortcut.baseRaw.isEmpty())
+                   || (shortcut.overridden && !shortcut.created && shortcut.baseRaw.isEmpty())
                    || shortcut.currentWriteKeys.isEmpty()) {
             shortcut.reasonCode = "source";
         } else if (shortcut.kind.isEmpty() || shortcut.action.isEmpty()) {
@@ -806,7 +809,8 @@ QList<Shortcut> Backend::mergeBindings(const QJsonArray &liveArray, const QList<
         shortcut.editable = shortcut.reasonCode.isEmpty();
         shortcut.listed = !shortcut.release
                           && !(shortcut.nonConsuming && shortcut.description.isEmpty())
-                          && (!shortcut.description.isEmpty() || !shortcut.action.isEmpty());
+                          && (!shortcut.description.isEmpty() || !shortcut.action.isEmpty()
+                              || shortcut.created);
     }
 
     for (auto it = groups.begin(); it != groups.end(); ++it) {
@@ -915,7 +919,8 @@ QList<OverrideEntry> Backend::parseManagedBlock(const QString &text, QString *er
         entry.baseDisplay = object.value("baseDisplay").toString();
         entry.description = object.value("description").toString();
         entry.chord = object.value("chord").toString();
-        if (entry.baseRaw.isEmpty() || entry.chord.isEmpty()) {
+        entry.created = object.value("created").toBool();
+        if (entry.chord.isEmpty() || (entry.baseRaw.isEmpty() && !entry.created)) {
             if (error)
                 *error = tr("A Keybinds block entry is missing its base chord.");
             return {};
@@ -931,7 +936,10 @@ QList<OverrideEntry> Backend::parseManagedBlock(const QString &text, QString *er
         }
         entry.bindLine = lines.at(next).trimmed();
 
-        const QString identity = entry.baseRaw + "\x1f" + entry.description;
+        const QString identity = entry.created
+                                     ? QString("\x1fnew\x1f") + entry.chord + "\x1f"
+                                           + entry.description
+                                     : entry.baseRaw + "\x1f" + entry.description;
         if (seen.contains(identity)) {
             if (error)
                 *error = tr("A shortcut appears twice in the Keybinds block.");
@@ -957,17 +965,21 @@ QString Backend::renderManagedBlock(const QList<OverrideEntry> &entries) {
     QStringList unbinds;
     QStringList body;
     for (const OverrideEntry &entry : entries) {
-        if (entry.baseRaw.isEmpty() || entry.bindLine.isEmpty()
+        if ((!entry.created && entry.baseRaw.isEmpty()) || entry.bindLine.isEmpty()
             || !entry.bindLine.trimmed().startsWith("o.bind(")
             || entry.bindLine.contains('\n')) {
             return {};
         }
-        if (!unbinds.contains(entry.baseRaw))
+        if (!entry.created && !unbinds.contains(entry.baseRaw))
             unbinds << entry.baseRaw;
 
         QJsonObject comment;
-        comment["base"] = entry.baseRaw;
-        comment["baseDisplay"] = entry.baseDisplay;
+        if (entry.created)
+            comment["created"] = true;
+        else
+            comment["base"] = entry.baseRaw;
+        if (!entry.baseDisplay.isEmpty())
+            comment["baseDisplay"] = entry.baseDisplay;
         comment["description"] = entry.description;
         comment["chord"] = entry.chord;
         const QByteArray json = QJsonDocument(comment).toJson(QJsonDocument::Compact);
@@ -1055,6 +1067,7 @@ QString Backend::updateManagedBlock(const QString &text, const QList<OverrideEnt
     bool same = check.size() == entries.size();
     for (int i = 0; same && i < check.size(); ++i) {
         same = check.at(i).baseRaw == entries.at(i).baseRaw
+               && check.at(i).created == entries.at(i).created
                && check.at(i).description == entries.at(i).description
                && check.at(i).chord == entries.at(i).chord
                && check.at(i).bindLine == entries.at(i).bindLine;
@@ -1242,6 +1255,190 @@ void Backend::setCaptureMessage(const QString &message) {
         return;
     m_captureMessage = message;
     emit captureChanged();
+}
+
+void Backend::setCreateMessage(const QString &message) {
+    if (m_createMessage == message)
+        return;
+    m_createMessage = message;
+    emit createChanged();
+}
+
+void Backend::clearCreateFields() {
+    m_createChord.clear();
+    m_createWrite.clear();
+    m_createChordKey.clear();
+    m_createDescription.clear();
+    m_createCommand.clear();
+    m_createMessage.clear();
+    m_createCanApply = false;
+}
+
+void Backend::updateCreateState() {
+    const bool chordSet = !m_createChordKey.isEmpty();
+    const bool commandSet = !m_createCommand.trimmed().isEmpty()
+                            && !m_createCommand.contains('\n');
+    const bool descriptionValid = !m_createDescription.contains('\n');
+    m_createCanApply = chordSet && commandSet && descriptionValid;
+    emit createChanged();
+}
+
+void Backend::beginCreate() {
+    if (m_capturing || m_creating)
+        return;
+    if (!m_error.isEmpty()) {
+        setStatus(m_error);
+        return;
+    }
+    if (!m_blockError.isEmpty()) {
+        setStatus(m_blockError);
+        return;
+    }
+
+    m_creating = true;
+    clearCreateFields();
+    emit creatingChanged();
+    emit createChanged();
+}
+
+void Backend::beginCreateCapture() {
+    if (!m_creating || m_capturing)
+        return;
+
+    m_capturing = true;
+    m_captureCreating = true;
+    m_captureLiveIndex = -1;
+    m_captureTitle = tr("Press the keys you want to use.");
+    m_captureCurrent = m_createChord;
+    m_captureCandidate.clear();
+    m_captureWrite.clear();
+    m_captureKey.clear();
+    m_captureDisplay.clear();
+    m_captureHasCandidate = false;
+    m_captureCanApply = false;
+    m_captureCanSwap = false;
+    m_captureConflicts.clear();
+    m_captureMessage.clear();
+    m_captureTargetLiveIndex = -1;
+    emit capturingChanged();
+    emit captureChanged();
+}
+
+void Backend::setCreateDescription(const QString &description) {
+    if (m_createDescription == description)
+        return;
+    m_createDescription = description;
+    setCreateMessage({});
+    updateCreateState();
+}
+
+void Backend::setCreateCommand(const QString &command) {
+    if (m_createCommand == command)
+        return;
+    m_createCommand = command;
+    setCreateMessage({});
+    updateCreateState();
+}
+
+void Backend::cancelCreate() {
+    if (!m_creating)
+        return;
+    if (m_capturing && m_captureCreating) {
+        cancelCapture();
+    }
+    m_creating = false;
+    clearCreateFields();
+    emit creatingChanged();
+    emit createChanged();
+}
+
+void Backend::createShortcut() {
+    if (!m_creating || !m_createCanApply)
+        return;
+    if (m_demo) {
+        setCreateMessage(tr("Demo mode does not change your configuration."));
+        return;
+    }
+
+    const QString description = m_createDescription.trimmed();
+    const QString command = m_createCommand.trimmed();
+    if (command.isEmpty()) {
+        setCreateMessage(tr("A new shortcut needs a command."));
+        return;
+    }
+    if (m_createChordKey.isEmpty()) {
+        setCreateMessage(tr("Record a key combination first."));
+        return;
+    }
+    if (command.contains('\n') || description.contains('\n')) {
+        setCreateMessage(tr("The command and description must be one line."));
+        return;
+    }
+
+    for (const Shortcut &other : m_all) {
+        if (other.chordKey == m_createChordKey) {
+            setCreateMessage(tr("This chord is already in use."));
+            return;
+        }
+    }
+    for (const OverrideEntry &entry : m_overrides) {
+        if (entry.chord == m_createChord) {
+            setCreateMessage(tr("This chord is already in use."));
+            return;
+        }
+    }
+
+    Shortcut shortcut;
+    shortcut.description = description;
+    shortcut.kind = "exec";
+    shortcut.action = command;
+    OverrideEntry entry;
+    entry.created = true;
+    entry.description = description;
+    entry.chord = m_createChord;
+    entry.baseDisplay.clear();
+    entry.bindLine = makeBindLine(m_createWrite, shortcut);
+    if (entry.bindLine.isEmpty()) {
+        setCreateMessage(tr("This command can't be written safely."));
+        return;
+    }
+
+    QString readError;
+    const QString oldText = readConfig(&readError);
+    if (!readError.isEmpty()) {
+        setCreateMessage(readError);
+        return;
+    }
+
+    QList<OverrideEntry> entries = m_overrides;
+    entries.append(entry);
+    QString blockError;
+    const QString newText = updateManagedBlock(oldText, entries, &blockError);
+    if (newText.isEmpty() || !blockError.isEmpty()) {
+        setCreateMessage(blockError.isEmpty() ? tr("The configuration could not be written.")
+                                              : blockError);
+        return;
+    }
+
+    QList<ExpectedBind> expected;
+    expected.append({description, m_createChordKey, QString()});
+    QString error;
+    if (!commitText(oldText, newText, expected, &error)) {
+        setCreateMessage(error);
+        return;
+    }
+
+    m_overrides = entries;
+    pushSnapshot(oldText.toUtf8(), newText.toUtf8(),
+                 description.isEmpty() ? m_createChord : description);
+    setPendingSelection(description, m_createChord);
+    const QString chord = m_createChord;
+    m_creating = false;
+    clearCreateFields();
+    emit creatingChanged();
+    emit createChanged();
+    refresh();
+    setStatus(tr("Shortcut %1 created.").arg(chord));
 }
 
 void Backend::setFilter(const QString &filter) {
@@ -1634,6 +1831,7 @@ void Backend::buildVisible() {
         map["conflictCount"] = shortcut.conflictCount;
         map["sharedWith"] = shortcut.sharedWith;
         map["overridden"] = shortcut.overridden;
+        map["created"] = shortcut.created;
         map["baseChord"] = shortcut.baseDisplay;
         m_bindingsCache.append(map);
     }
@@ -1681,6 +1879,7 @@ void Backend::beginCapture(int row) {
     }
 
     m_capturing = true;
+    m_captureCreating = false;
     m_captureLiveIndex = shortcut.liveIndex;
     m_captureTitle = shortcut.title;
     m_captureCurrent = shortcut.chord;
@@ -1701,8 +1900,8 @@ void Backend::beginCapture(int row) {
 bool Backend::captureKey(int key, int modifiers, const QString &text, int nativeScanCode) {
     if (!m_capturing)
         return false;
-    const Shortcut *shortcut = shortcutAt(m_captureLiveIndex);
-    if (!shortcut)
+    const Shortcut *shortcut = m_captureLiveIndex >= 0 ? shortcutAt(m_captureLiveIndex) : nullptr;
+    if (!shortcut && !m_captureCreating)
         return false;
 
     const CapturedChord chord = captureChord(key, modifiers, text, nativeScanCode, m_keys);
@@ -1720,15 +1919,15 @@ bool Backend::captureKey(int key, int modifiers, const QString &text, int native
 }
 
 void Backend::updateCaptureConflicts(const CapturedChord &chord) {
-    const Shortcut *selected = shortcutAt(m_captureLiveIndex);
-    if (!selected)
+    const Shortcut *selected = m_captureLiveIndex >= 0 ? shortcutAt(m_captureLiveIndex) : nullptr;
+    if (!selected && !m_captureCreating)
         return;
 
     const QString candidateKey = QString::number(chord.modmask) + ":" + chord.key;
     m_captureConflicts.clear();
     m_captureTargetLiveIndex = -1;
     for (const Shortcut &other : m_all) {
-        if (other.liveIndex == selected->liveIndex)
+        if (selected && other.liveIndex == selected->liveIndex)
             continue;
         if (other.chordKey != candidateKey)
             continue;
@@ -1747,16 +1946,24 @@ void Backend::updateCaptureConflicts(const CapturedChord &chord) {
             m_captureTargetLiveIndex = -1;
     }
 
-    const bool same = candidateKey == selected->chordKey;
-    m_captureCanApply = !same && m_captureConflicts.isEmpty() && selected->editable;
+    // A new shortcut without any modifier would swallow ordinary typing, so it
+    // needs one of the four, unless it is a dedicated media/brightness key.
+    const bool needsModifier = !selected && chord.modmask == 0
+                               && !chord.key.startsWith("xf86");
+    const bool same = selected && candidateKey == selected->chordKey;
+    m_captureCanApply = !same && !needsModifier && m_captureConflicts.isEmpty()
+                        && (selected ? selected->editable : true);
     m_captureCanSwap = false;
-    if (!same && m_captureConflicts.size() == 1 && m_captureTargetLiveIndex >= 0) {
+    if (!same && selected && m_captureConflicts.size() == 1
+        && m_captureTargetLiveIndex >= 0) {
         const Shortcut *target = shortcutAt(m_captureTargetLiveIndex);
         m_captureCanSwap = target && target->editable;
     }
 
     if (same) {
         m_captureMessage = tr("That is the same shortcut.");
+    } else if (needsModifier) {
+        m_captureMessage = tr("Use at least one modifier (SUPER, CTRL, ALT or SHIFT).");
     } else if (m_captureConflicts.isEmpty()) {
         m_captureMessage.clear();
     } else if (m_captureCanSwap) {
@@ -1786,6 +1993,7 @@ void Backend::cancelCapture() {
     m_captureConflicts.clear();
     m_captureMessage.clear();
     m_captureTargetLiveIndex = -1;
+    m_captureCreating = false;
     emit capturingChanged();
     emit captureChanged();
     if (m_refreshPending) {
@@ -1809,6 +2017,7 @@ void Backend::finishCapture() {
     m_captureConflicts.clear();
     m_captureMessage.clear();
     m_captureTargetLiveIndex = -1;
+    m_captureCreating = false;
     emit capturingChanged();
     emit captureChanged();
     if (m_refreshPending) {
@@ -1845,6 +2054,16 @@ QString Backend::makeBindLine(const QString &writeChord, const Shortcut &shortcu
 void Backend::applyCapture() {
     if (!m_capturing || !m_captureHasCandidate || !m_captureCanApply)
         return;
+    if (m_captureCreating) {
+        m_createChord = m_captureDisplay;
+        m_createWrite = m_captureWrite;
+        m_createChordKey = m_captureKey;
+        setCreateMessage({});
+        updateCreateState();
+        emit createChanged();
+        finishCapture();
+        return;
+    }
     if (m_demo) {
         setCaptureMessage(tr("Demo mode does not change your configuration."));
         return;
@@ -1865,10 +2084,14 @@ void Backend::applyCapture() {
 
     QList<OverrideEntry> entries = m_overrides;
     for (int i = entries.size() - 1; i >= 0; --i) {
-        if (entries.at(i).baseRaw == selected->baseRaw
-            && entries.at(i).description == selected->description) {
+        const OverrideEntry &entry = entries.at(i);
+        const bool match = selected->created
+                               ? entry.created && entry.chord == selected->chord
+                                     && entry.description == selected->description
+                               : !entry.created && entry.baseRaw == selected->baseRaw
+                                     && entry.description == selected->description;
+        if (match)
             entries.removeAt(i);
-        }
     }
 
     if (m_captureKey != selected->baseKey) {
@@ -1877,6 +2100,7 @@ void Backend::applyCapture() {
         entry.baseDisplay = selected->baseDisplay;
         entry.description = selected->description;
         entry.chord = m_captureDisplay;
+        entry.created = selected->created;
         entry.bindLine = makeBindLine(m_captureWrite, *selected);
         if (entry.bindLine.isEmpty()) {
             setCaptureMessage(tr("This action can't be written back safely."));
@@ -1938,10 +2162,14 @@ void Backend::swapCapture() {
     QList<OverrideEntry> entries = m_overrides;
     auto remove = [&entries](const Shortcut &shortcut) {
         for (int i = entries.size() - 1; i >= 0; --i) {
-            if (entries.at(i).baseRaw == shortcut.baseRaw
-                && entries.at(i).description == shortcut.description) {
+            const OverrideEntry &entry = entries.at(i);
+            const bool match = shortcut.created
+                                   ? entry.created && entry.chord == shortcut.chord
+                                         && entry.description == shortcut.description
+                                   : !entry.created && entry.baseRaw == shortcut.baseRaw
+                                         && entry.description == shortcut.description;
+            if (match)
                 entries.removeAt(i);
-            }
         }
     };
     remove(*selected);
@@ -1956,6 +2184,7 @@ void Backend::swapCapture() {
         entry.baseDisplay = shortcut.baseDisplay;
         entry.description = shortcut.description;
         entry.chord = displayChord;
+        entry.created = shortcut.created;
         entry.bindLine = makeBindLine(writeChord, shortcut);
         if (entry.bindLine.isEmpty())
             return false;

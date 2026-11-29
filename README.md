@@ -15,6 +15,7 @@ file back if Hyprland does not pick the change up.
 ## Features
 
 - Every active keyboard shortcut, with its action and its live chord.
+- Create a new shortcut: record a chord, name it, and give it a command.
 - Conflicts are marked in the list and counted in the header. The detail pane
   names the other action sharing the chord.
 - Capture takes the keyboard away from the compositor, so a chord that is
@@ -42,6 +43,7 @@ The app then appears in the Omarchy launcher under `Super + Space`.
 | Key | Action |
 | --- | --- |
 | `?` | Show every shortcut |
+| `N` | Create a new shortcut |
 | `Q` | Quit |
 | `Space`, `Enter` | Change the selected shortcut |
 | `/` | Focus the search field |
@@ -69,7 +71,15 @@ o.bind("SUPER + T", "Terminal", "omarchy-launch-terminal")
 -- END keybinds
 ```
 
-Everything above the block is left alone. The file is written with `QSaveFile`
+Everything above the block is left alone. A shortcut created inside Keybinds
+has no `hl.unbind`, because it never existed anywhere else:
+
+```lua
+-- keybinds: {"chord":"SUPER + SHIFT + R","created":true,"description":"SSH"}
+o.bind("SUPER + SHIFT + R", "SSH", "alacritty -e ssh your-server")
+```
+
+The file is written with `QSaveFile`
 and the original permissions, a timestamped backup is kept, and `hyprctl
 reload` runs immediately. If the new chord does not show up in Hyprland's live
 bindings, the previous contents are restored and reloaded.
