@@ -16,6 +16,8 @@ file back if Hyprland does not pick the change up.
 
 - Every active keyboard shortcut, with its action and its live chord.
 - Create a new shortcut: record a chord, name it, and give it a command.
+- Delete a shortcut you never use: its chord is unbound and stays free for
+  something else. Undo restores it.
 - Conflicts are marked in the list and counted in the header. The detail pane
   names the other action sharing the chord.
 - Capture takes the keyboard away from the compositor, so a chord that is
@@ -77,6 +79,12 @@ has no `hl.unbind`, because it never existed anywhere else:
 ```lua
 -- keybinds: {"chord":"SUPER + SHIFT + R","created":true,"description":"SSH"}
 o.bind("SUPER + SHIFT + R", "SSH", "alacritty -e ssh your-server")
+```
+
+A deleted shortcut keeps the unbind and drops the bind, which frees the chord:
+
+```lua
+-- keybinds: {"base":"SUPER + F","description":"Change wallpaper","removed":true,"chord":"SUPER + F"}
 ```
 
 The file is written with `QSaveFile`

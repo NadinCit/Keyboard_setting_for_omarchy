@@ -732,6 +732,8 @@ QList<Shortcut> Backend::mergeBindings(const QJsonArray &liveArray, const QList<
 
     QSet<int> claimed;
     for (const OverrideEntry &entry : overrides) {
+        if (entry.removed)
+            continue;
         const auto candidates = byChordDescription.value(entry.chord + "|" + entry.description);
         int found = -1;
         for (int candidate : candidates) {
@@ -802,9 +804,18 @@ QList<Shortcut> Backend::mergeBindings(const QJsonArray &liveArray, const QList<
             shortcut.reasonCode = "source";
         } else if (shortcut.kind.isEmpty() || shortcut.action.isEmpty()) {
             shortcut.reasonCode = "action";
-        } else if (shortcut.overridden && shortcut.baseKey != shortcut.chordKey
-                   && !groups.value(shortcut.baseKey).isEmpty()) {
-            shortcut.reasonCode = "shared";
+        } else if (shortcut.overridden && shortcut.baseKey != shortcut.chordKey) {
+            // hl.unbind removes the whole chord. If another action still uses
+            // the chord this shortcut came from, the move is only safe when
+            // Keybinds writes that action back after the unbind. A swap does
+            // exactly that, so the two swapped shortcuts stay editable.
+            for (int index : groups.value(shortcut.baseKey)) {
+                const Shortcut &other = all.at(index);
+                if (other.liveIndex == shortcut.liveIndex || other.overridden)
+                    continue;
+                shortcut.reasonCode = "shared";
+                break;
+            }
         }
         shortcut.editable = shortcut.reasonCode.isEmpty();
         shortcut.listed = !shortcut.release
@@ -920,7 +931,9 @@ QList<OverrideEntry> Backend::parseManagedBlock(const QString &text, QString *er
         entry.description = object.value("description").toString();
         entry.chord = object.value("chord").toString();
         entry.created = object.value("created").toBool();
-        if (entry.chord.isEmpty() || (entry.baseRaw.isEmpty() && !entry.created)) {
+        entry.removed = object.value("removed").toBool();
+        if (entry.chord.isEmpty()
+            || (entry.baseRaw.isEmpty() && (!entry.created || entry.removed))) {
             if (error)
                 *error = tr("A Keybinds block entry is missing its base chord.");
             return {};
@@ -929,12 +942,15 @@ QList<OverrideEntry> Backend::parseManagedBlock(const QString &text, QString *er
         int next = i + 1;
         while (next < end && lines.at(next).trimmed().isEmpty())
             ++next;
-        if (next >= end || !lines.at(next).trimmed().startsWith("o.bind(")) {
+        if (next < end && lines.at(next).trimmed().startsWith("o.bind(")) {
+            entry.bindLine = lines.at(next).trimmed();
+        } else if (entry.removed) {
+            entry.bindLine.clear();
+        } else {
             if (error)
                 *error = tr("A Keybinds block entry has no o.bind line.");
             return {};
         }
-        entry.bindLine = lines.at(next).trimmed();
 
         const QString identity = entry.created
                                      ? QString("\x1fnew\x1f") + entry.chord + "\x1f"
@@ -946,14 +962,16 @@ QList<OverrideEntry> Backend::parseManagedBlock(const QString &text, QString *er
             return {};
         }
         seen.insert(identity);
-        if (chords.contains(entry.chord)) {
-            if (error)
-                *error = tr("Two entries in the Keybinds block use the same chord.");
-            return {};
+        if (!entry.removed) {
+            if (chords.contains(entry.chord)) {
+                if (error)
+                    *error = tr("Two entries in the Keybinds block use the same chord.");
+                return {};
+            }
+            chords.insert(entry.chord);
         }
-        chords.insert(entry.chord);
         entries.append(entry);
-        i = next;
+        i = entry.bindLine.isEmpty() ? next - 1 : next;
     }
     return entries;
 }
@@ -965,6 +983,24 @@ QString Backend::renderManagedBlock(const QList<OverrideEntry> &entries) {
     QStringList unbinds;
     QStringList body;
     for (const OverrideEntry &entry : entries) {
+        if (entry.removed) {
+            if (entry.baseRaw.isEmpty() || !entry.bindLine.isEmpty())
+                return {};
+            if (!unbinds.contains(entry.baseRaw))
+                unbinds << entry.baseRaw;
+
+            QJsonObject comment;
+            comment["base"] = entry.baseRaw;
+            if (!entry.baseDisplay.isEmpty())
+                comment["baseDisplay"] = entry.baseDisplay;
+            comment["description"] = entry.description;
+            comment["chord"] = entry.chord;
+            comment["removed"] = true;
+            const QByteArray json = QJsonDocument(comment).toJson(QJsonDocument::Compact);
+            body << QString("-- keybinds: ") + QString::fromUtf8(json);
+            continue;
+        }
+
         if ((!entry.created && entry.baseRaw.isEmpty()) || entry.bindLine.isEmpty()
             || !entry.bindLine.trimmed().startsWith("o.bind(")
             || entry.bindLine.contains('\n')) {
@@ -1068,6 +1104,7 @@ QString Backend::updateManagedBlock(const QString &text, const QList<OverrideEnt
     for (int i = 0; same && i < check.size(); ++i) {
         same = check.at(i).baseRaw == entries.at(i).baseRaw
                && check.at(i).created == entries.at(i).created
+               && check.at(i).removed == entries.at(i).removed
                && check.at(i).description == entries.at(i).description
                && check.at(i).chord == entries.at(i).chord
                && check.at(i).bindLine == entries.at(i).bindLine;
@@ -1382,7 +1419,7 @@ void Backend::createShortcut() {
         }
     }
     for (const OverrideEntry &entry : m_overrides) {
-        if (entry.chord == m_createChord) {
+        if (!entry.removed && entry.chord == m_createChord) {
             setCreateMessage(tr("This chord is already in use."));
             return;
         }
@@ -2223,6 +2260,91 @@ void Backend::swapCapture() {
     setStatus(tr("Shortcuts swapped."));
 }
 
+void Backend::deleteShortcut(int row) {
+    if (m_capturing || m_creating)
+        return;
+    if (!m_error.isEmpty()) {
+        setStatus(m_error);
+        return;
+    }
+    if (!m_blockError.isEmpty()) {
+        setStatus(m_blockError);
+        return;
+    }
+    if (row < 0 || row >= m_visible.size())
+        return;
+
+    const Shortcut &shortcut = m_all.at(m_visible.at(row));
+    if (!shortcut.editable) {
+        setStatus(reasonText(shortcut.reasonCode));
+        return;
+    }
+    if (m_demo) {
+        setStatus(tr("Demo mode does not change your configuration."));
+        return;
+    }
+
+    QString readError;
+    const QString oldText = readConfig(&readError);
+    if (!readError.isEmpty()) {
+        setStatus(readError);
+        return;
+    }
+
+    QList<OverrideEntry> entries = m_overrides;
+    for (int i = entries.size() - 1; i >= 0; --i) {
+        const OverrideEntry &entry = entries.at(i);
+        const bool match = shortcut.created
+                               ? entry.created && entry.chord == shortcut.chord
+                                     && entry.description == shortcut.description
+                               : !entry.created && !entry.removed
+                                     && entry.baseRaw == shortcut.baseRaw
+                                     && entry.description == shortcut.description;
+        if (match)
+            entries.removeAt(i);
+    }
+
+    // A shortcut that only lives in the managed block disappears with its
+    // o.bind line. One that comes from elsewhere keeps an unbind, so the chord
+    // stays free for the next shortcut.
+    if (!shortcut.created) {
+        OverrideEntry entry;
+        entry.removed = true;
+        entry.baseRaw = shortcut.baseRaw;
+        entry.baseDisplay = shortcut.baseDisplay;
+        entry.description = shortcut.description;
+        entry.chord = shortcut.chord;
+        entries.append(entry);
+    }
+
+    QString blockError;
+    const QString newText = updateManagedBlock(oldText, entries, &blockError);
+    if (!blockError.isEmpty()) {
+        setStatus(blockError);
+        return;
+    }
+
+    ExpectedBind expected;
+    expected.description = shortcut.description;
+    expected.newChordKey = shortcut.chordKey;
+    expected.oldChordKey = shortcut.chordKey;
+    expected.absent = true;
+
+    QString error;
+    if (!commitText(oldText, newText, {expected}, &error)) {
+        setStatus(error);
+        return;
+    }
+
+    const QString description = shortcut.description;
+    const QString chord = shortcut.chord;
+    m_overrides = entries;
+    pushSnapshot(oldText.toUtf8(), newText.toUtf8(),
+                 description.isEmpty() ? chord : description);
+    refresh();
+    setStatus(tr("Shortcut removed."));
+}
+
 void Backend::pushSnapshot(const QByteArray &before, const QByteArray &after,
                            const QString &description) {
     m_undo.append({before, after, description});
@@ -2411,6 +2533,11 @@ bool Backend::verifyBindings(const QList<ExpectedBind> &expected, QString *error
                         if (want.oldChordKey != want.newChordKey
                             && chordKey == want.oldChordKey)
                             stale = true;
+                    }
+                    if (want.absent) {
+                        if (present)
+                            allPresent = false;
+                        continue;
                     }
                     if (!present)
                         allPresent = false;

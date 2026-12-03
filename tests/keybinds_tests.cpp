@@ -66,6 +66,14 @@ OverrideEntry createdEntry(const QString &description, const QString &chord,
     return result;
 }
 
+OverrideEntry removedEntry(const QString &base, const QString &description,
+                           const QString &chord)
+{
+    OverrideEntry result = entry(base, description, chord, {});
+    result.removed = true;
+    return result;
+}
+
 } // namespace
 
 class KeybindsTests : public QObject {
@@ -411,6 +419,141 @@ private slots:
         const QString preserved = Backend::updateManagedBlock(contentAfter, entries, &error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(preserved.contains("afterward"));
+    }
+
+    void managedBlockWritesRemovedShortcuts()
+    {
+        const QList<OverrideEntry> entries = {
+            removedEntry("SUPER + F", "Change wallpaper", "SUPER + F"),
+        };
+
+        const QString block = Backend::renderManagedBlock(entries);
+        QVERIFY(block.startsWith("-- BEGIN keybinds"));
+        QVERIFY(block.contains("hl.unbind(\"SUPER + F\")"));
+        QVERIFY(block.contains("\"removed\":true"));
+        QVERIFY(!block.contains("o.bind("));
+
+        QString error;
+        const auto parsed = Backend::parseManagedBlock(block, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(parsed.size(), 1);
+        QVERIFY(parsed.first().removed);
+        QVERIFY(!parsed.first().created);
+        QCOMPARE(parsed.first().baseRaw, QString("SUPER + F"));
+        QCOMPARE(parsed.first().description, QString("Change wallpaper"));
+        QVERIFY(parsed.first().bindLine.isEmpty());
+
+        const QString original = "-- my bindings\no.bind(\"SUPER + F\", \"Change wallpaper\", \"true\")\n";
+        const QString withBlock = Backend::updateManagedBlock(original, entries, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(withBlock.startsWith(original));
+        QVERIFY(withBlock.contains("hl.unbind(\"SUPER + F\")"));
+
+        const QString restored = Backend::updateManagedBlock(withBlock, {}, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(restored, original);
+    }
+
+    void removedChordCanBeReused()
+    {
+        const QList<OverrideEntry> entries = {
+            removedEntry("SUPER + F", "Change wallpaper", "SUPER + F"),
+            createdEntry("New action", "SUPER + F",
+                         R"(o.bind("SUPER + F", "New action", "true"))"),
+        };
+
+        const QString block = Backend::renderManagedBlock(entries);
+        QVERIFY(!block.isEmpty());
+        QCOMPARE(block.count("hl.unbind(\"SUPER + F\")"), 1);
+
+        QString error;
+        const auto parsed = Backend::parseManagedBlock(block, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(parsed.size(), 2);
+        QVERIFY(parsed.at(0).removed);
+        QVERIFY(parsed.at(1).created);
+        QCOMPARE(parsed.at(1).chord, QString("SUPER + F"));
+    }
+
+    void mergeIgnoresRemovedEntries()
+    {
+        QJsonArray live;
+        live.append(liveBind(64, "RETURN", "Terminal"));
+
+        QList<ScanRecord> scan;
+        scan << scanRecord(64, "RETURN", "Terminal", "exec", "omarchy-launch-terminal",
+                           "SUPER + RETURN");
+
+        const QList<OverrideEntry> overrides = {
+            removedEntry("SUPER + F", "Change wallpaper", "SUPER + F"),
+        };
+
+        QString warning;
+        const auto all = Backend::mergeBindings(live, scan, overrides, KeyMap::fallback(), &warning);
+        QVERIFY2(warning.isEmpty(), qPrintable(warning));
+        QCOMPARE(all.size(), 1);
+        QVERIFY(findShortcut(all, "Terminal"));
+        QVERIFY(!findShortcut(all, "Change wallpaper"));
+    }
+
+    void mergeKeepsSwappedShortcutsEditable()
+    {
+        QJsonArray live;
+        live.append(liveBind(64, "SPACE", "Background switcher"));
+        live.append(liveBind(68, "SPACE", "Omarchy menu"));
+
+        QList<ScanRecord> scan;
+        scan << scanRecord(64, "SPACE", "Background switcher", "lua",
+                           "hl.dsp.global(\"omarchy:menu.background\")", "SUPER + SPACE")
+             << scanRecord(68, "SPACE", "Omarchy menu", "lua",
+                           "hl.dsp.global(\"omarchy:menu.root\")", "SUPER + CTRL + SPACE");
+
+        const QList<OverrideEntry> overrides = {
+            entry("SUPER + SPACE", "Omarchy menu", "SUPER + CTRL + SPACE",
+                  R"(o.bind("SUPER + CTRL + SPACE", "Omarchy menu", hl.dsp.global("omarchy:menu.root")))"),
+            entry("SUPER + CTRL + SPACE", "Background switcher", "SUPER + SPACE",
+                  R"(o.bind("SUPER + SPACE", "Background switcher", hl.dsp.global("omarchy:menu.background")))"),
+        };
+
+        QString warning;
+        const auto all = Backend::mergeBindings(live, scan, overrides, KeyMap::fallback(), &warning);
+        QVERIFY2(warning.isEmpty(), qPrintable(warning));
+        QCOMPARE(all.size(), 2);
+
+        const Shortcut *menu = findShortcut(all, "Omarchy menu");
+        QVERIFY(menu);
+        QCOMPARE(menu->reasonCode, QString());
+        QVERIFY(menu->editable);
+
+        const Shortcut *background = findShortcut(all, "Background switcher");
+        QVERIFY(background);
+        QCOMPARE(background->reasonCode, QString());
+        QVERIFY(background->editable);
+    }
+
+    void mergeBlocksMoveOntoUnmanagedChord()
+    {
+        QJsonArray live;
+        live.append(liveBind(64, "G", "Moved"));
+        live.append(liveBind(64, "F", "Plain"));
+
+        QList<ScanRecord> scan;
+        scan << scanRecord(64, "G", "Moved", "exec", "true", "SUPER + G")
+             << scanRecord(64, "F", "Moved", "exec", "true", "SUPER + F")
+             << scanRecord(64, "F", "Plain", "exec", "true", "SUPER + F");
+
+        const QList<OverrideEntry> overrides = {
+            entry("SUPER + F", "Moved", "SUPER + G", R"(o.bind("SUPER + G", "Moved", "true"))"),
+        };
+
+        QString warning;
+        const auto all = Backend::mergeBindings(live, scan, overrides, KeyMap::fallback(), &warning);
+        QVERIFY2(warning.isEmpty(), qPrintable(warning));
+
+        const Shortcut *moved = findShortcut(all, "Moved");
+        QVERIFY(moved);
+        QCOMPARE(moved->reasonCode, QString("shared"));
+        QVERIFY(!moved->editable);
     }
 
     void managedBlockRejectsBrokenMarkers()

@@ -15,6 +15,11 @@ Rectangle {
                             editable: false, conflict: false, conflictCount: 0,
                             sharedWith: [], overridden: false, created: false, baseChord: "" })
 
+    property bool deleteArmed: false
+
+    onRowChanged: pane.deleteArmed = false
+    onShortcutChanged: pane.deleteArmed = false
+
     color: ui.panel
     radius: theme.radius
     border.width: 1
@@ -237,6 +242,80 @@ Rectangle {
                     border.color: changeButton.enabled ? ui.accent : ui.border
                 }
                 onClicked: backend.beginCapture(pane.row)
+            }
+
+            Button {
+                id: deleteButton
+                visible: pane.shortcut !== null && pane.shortcut !== undefined
+                         && pane.info.editable && !pane.deleteArmed
+                width: parent.width
+                height: 40
+                text: qsTr("Delete shortcut")
+                flat: true
+                font.pixelSize: 13
+                Material.foreground: ui.danger
+                background: Rectangle {
+                    radius: Math.min(8, theme.radius)
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Qt.rgba(ui.danger.r, ui.danger.g, ui.danger.b, 0.4)
+                }
+                onClicked: pane.deleteArmed = true
+            }
+
+            Rectangle {
+                visible: pane.deleteArmed
+                width: parent.width
+                height: deleteColumn.implicitHeight + 24
+                radius: Math.min(8, theme.radius)
+                color: Qt.rgba(ui.danger.r, ui.danger.g, ui.danger.b, 0.08)
+                border.width: 1
+                border.color: Qt.rgba(ui.danger.r, ui.danger.g, ui.danger.b, 0.4)
+
+                Column {
+                    id: deleteColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.margins: 12
+                    spacing: 10
+
+                    Label {
+                        width: parent.width
+                        text: qsTr("Remove shortcut %1? Its chord becomes free for another action.")
+                                  .arg(pane.info.chord)
+                        color: ui.foreground
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Button {
+                            text: qsTr("Delete")
+                            font.pixelSize: 13
+                            Material.foreground: ui.onAccent
+                            background: Rectangle {
+                                radius: Math.min(8, theme.radius)
+                                color: ui.danger
+                            }
+                            onClicked: {
+                                pane.deleteArmed = false
+                                backend.deleteShortcut(pane.row)
+                            }
+                        }
+
+                        Button {
+                            text: qsTr("Cancel")
+                            flat: true
+                            font.pixelSize: 13
+                            Material.foreground: ui.foreground
+                            onClicked: pane.deleteArmed = false
+                        }
+                    }
+                }
             }
 
             Item { width: 1; height: 4 }

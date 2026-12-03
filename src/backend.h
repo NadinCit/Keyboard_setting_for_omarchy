@@ -37,7 +37,8 @@ struct ScanRecord {
 
 // One entry inside the block Keybinds manages at the end of bindings.lua. An
 // entry either moves a shortcut that already exists (baseRaw is the chord it
-// came from) or adds a new shortcut that lives only in this block.
+// came from) or adds a new shortcut that lives only in this block. A removed
+// entry keeps the unbind and drops the o.bind, so the chord stays free.
 struct OverrideEntry {
     QString baseRaw;
     QString baseDisplay;
@@ -45,6 +46,7 @@ struct OverrideEntry {
     QString chord;
     QString bindLine;
     bool created = false;
+    bool removed = false;
 };
 
 struct Shortcut {
@@ -158,6 +160,7 @@ public:
     Q_INVOKABLE void cancelCapture();
     Q_INVOKABLE void applyCapture();
     Q_INVOKABLE void swapCapture();
+    Q_INVOKABLE void deleteShortcut(int row);
     Q_INVOKABLE void beginCreate();
     Q_INVOKABLE void beginCreateCapture();
     Q_INVOKABLE void cancelCreate();
@@ -206,6 +209,7 @@ private:
         QString description;
         QString newChordKey;
         QString oldChordKey;
+        bool absent = false;
     };
     struct Snapshot {
         QByteArray before;
